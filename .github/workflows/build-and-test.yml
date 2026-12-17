@@ -51,6 +51,12 @@ jobs:
           - "macos-latest"
     runs-on: "${{ matrix.runner }}"
     timeout-minutes: 30
+    # Each runner uploads ~155 MB, which at the 90-day default added up to
+    # hundreds of GB of Actions storage. A pull request's build is only wanted
+    # while it is reviewed and main's until the next few land; a tag's keeps
+    # the default, though tag_release attaches it to a Release regardless.
+    env:
+      ARTIFACT_RETENTION_DAYS: "${{ github.event_name == 'pull_request' && 3 || github.ref_type == 'tag' && 90 || 14 }}"
     steps:
     - uses: "actions/checkout@v7"
     - uses: "actions/setup-go@v7"
@@ -81,6 +87,7 @@ jobs:
         path: "${{ env.TARBALL_NAME }}"
         if-no-files-found: "error"
         compression-level: 0
+        retention-days: "${{ env.ARTIFACT_RETENTION_DAYS }}"
     - name: "Build Debian package"
       if: "runner.os == 'Linux'"
       run: "make deb"
@@ -95,6 +102,7 @@ jobs:
         path: "${{ env.DEB_NAME }}"
         if-no-files-found: "error"
         compression-level: 0
+        retention-days: "${{ env.ARTIFACT_RETENTION_DAYS }}"
 
   # Linting needs nothing build_and_test builds, so it runs alongside it rather
   # than adding its time to the end of each runner's build and test. It stays on
@@ -215,7 +223,7 @@ jobs:
     env:
       # Jobs deliberately left out of needs, space-separated: they decide
       # whether and what to publish on main, rather than check the change.
-      UNGATED: "should_release release docs-deploy"
+      UNGATED: "should_release release tag_release docs-deploy"
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:
@@ -284,6 +292,38 @@ jobs:
         fail_on_unmatched_files: true
         draft: true  # TODO Fix
         prerelease: true
+
+  # A pushed tag gets its tarballs and .debs attached to a Release for that
+  # tag, so they outlive the build's artifacts. The tag may already have a
+  # (draft) Release - release above names its draft after the version, which
+  # is the tag when one is pushed - so upload to that one if so, replacing any
+  # file of the same name, rather than failing to create a second.
+  tag_release:
+    if: "github.ref_type == 'tag'"
+    needs: [build_and_test, check, fuzz, race]
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 15
+    permissions:
+      contents: "write"
+    steps:
+    # Only build_and_test's uploads: the docs job's Pages artifact is no use
+    # on a Release.
+    - uses: "actions/download-artifact@v8"
+      with:
+        pattern: "samoyed-*"
+        merge-multiple: true
+    - name: "Attach tarballs and Debian packages to the Release"
+      env:
+        GH_TOKEN: "${{ github.token }}"
+        GH_REPO: "${{ github.repository }}"
+        TAG: "${{ github.ref_name }}"
+      run: |
+        if gh release view "$TAG" > /dev/null 2>&1; then
+          gh release upload "$TAG" --clobber ./*.tgz ./*.deb
+        else
+          gh release create "$TAG" --verify-tag --prerelease --generate-notes \
+            --title "Release $TAG" ./*.tgz ./*.deb
+        fi
 
   docs:
     runs-on: ubuntu-latest
