@@ -605,6 +605,22 @@ func anyDeviceRequiresPortAudio(pa *RadioConfig) bool {
 	return anyInputRequiresPortAudio(pa) || anyOutputRequiresPortAudio(pa)
 }
 
+// pulseServerUnreachable is the host error text PortAudio's PulseAudio host
+// API gives when it can't reach a PulseAudio server.
+const pulseServerUnreachable = "PulseAudio_Initialize: Can't connect to server"
+
+// portAudioNeedsPulseServer reports whether err is portaudio.Initialize giving
+// up because no PulseAudio server was running.  Some PortAudio builds -
+// Ubuntu 26.04's, a 19.7 snapshot from before upstream's fix in e813847 - fail
+// initialization outright then, ALSA and all, rather than leaving PulseAudio
+// out.  The error is tagged as an in-development host API rather than as
+// PulseAudio, so only its text says where it came from.
+func portAudioNeedsPulseServer(err error) bool {
+	var hostErr portaudio.UnanticipatedHostError
+
+	return errors.As(err, &hostErr) && strings.HasPrefix(hostErr.Text, pulseServerUnreachable)
+}
+
 // Originally 40.  Version 1.2, try 10 for lower latency.
 
 const ONE_BUF_TIME = 10
@@ -1214,6 +1230,13 @@ func AudioOpen(ctx context.Context, pa *RadioConfig) (*AudioDevices, error) {
 			portaudioReady = true
 		} else {
 			logrus.WithError(err).Error("PortAudio initialization failed")
+
+			if portAudioNeedsPulseServer(err) {
+				logrus.WithField("help", "https://doismellburning.github.io/samoyed/how-to-guides/#portaudio-fails-to-start-without-a-sound-server-linux").
+					Error("This PortAudio build gives up on every soundcard, ALSA included, when no PulseAudio server is running; " +
+						"start PulseAudio or PipeWire (with pipewire-pulse), or use a PortAudio with upstream's fix")
+			}
+
 			d.printAudioBackendNoise()
 
 			// Without a soundcard we can't receive, so there is nothing left

@@ -5,6 +5,8 @@ package direwolf
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/doismellburning/samoyed/internal/testutils"
+	"github.com/gordonklaus/portaudio"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -274,6 +277,36 @@ func nullSoundcards(t *testing.T, names ...string) {
 	// alsa-lib reads HOME through the C environment, which Setenv reaches
 	// under cgo.
 	t.Setenv("HOME", home)
+}
+
+// --- PortAudio initialization ---
+
+func Test_portAudioNeedsPulseServer(t *testing.T) {
+	t.Parallel()
+
+	// What Ubuntu 26.04's PortAudio returns with no PulseAudio server running.
+	var noServer = portaudio.UnanticipatedHostError{HostApiType: portaudio.InDevelopment, Code: -1, Text: pulseServerUnreachable}
+
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"no PulseAudio server", noServer, true},
+		{"no PulseAudio server, wrapped", fmt.Errorf("initializing PortAudio: %w", noServer), true},
+		{"another host error", portaudio.UnanticipatedHostError{HostApiType: portaudio.ALSA, Code: -2, Text: "No such file or directory"}, false},
+		{"a PortAudio error", portaudio.InternalError, false},
+		{"something else", errors.New(pulseServerUnreachable), false},
+		{"no error", nil, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, portAudioNeedsPulseServer(tt.err))
+		})
+	}
 }
 
 // --- audioOutType ---

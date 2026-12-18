@@ -212,6 +212,45 @@ A card's number can change between boots when there are several USB devices,
 so a name such as ``plughw:CODEC,0`` (from the bracketed ID in ``/proc/asound/cards``) is steadier.
 
 
+PortAudio fails to start without a sound server (Linux)
+-------------------------------------------------------
+
+Some PortAudio builds give up on every soundcard when no PulseAudio server is running,
+even one that ALSA alone could open.
+Ubuntu 26.04's ``libportaudio2`` is one:
+it is a development snapshot from before PortAudio fixed this upstream,
+and Ubuntu has fixed it only in the release after 26.04
+(see the `portaudio19 changelog <https://launchpad.net/ubuntu/+source/portaudio19/+changelog>`__).
+On such a build,
+a soundcard ``ADEVICE`` on a headless machine with no sound server stops Samoyed at startup with:
+
+.. code::
+
+    level=error msg="PortAudio initialization failed" error="PulseAudio_Initialize: Can't connect to server"
+    level=error msg="This PortAudio build gives up on every soundcard, ALSA included, when no PulseAudio server is running; start PulseAudio or PipeWire (with pipewire-pulse), or use a PortAudio with upstream's fix" help=...
+
+Starting a server under the user Samoyed runs as fixes it.
+Any server that speaks the PulseAudio protocol will do,
+so PipeWire with ``pipewire-pulse`` works as well as PulseAudio itself:
+
+.. code::
+
+    pulseaudio --start --exit-idle-time=-1
+
+With the server running, PortAudio's ALSA devices are there as before,
+so ``ADEVICE plughw:1,0`` and the like still work;
+the server also adds ``pulse``, and becomes what ``default`` means.
+
+Alternatively, use a PortAudio with the fix:
+a later Ubuntu package once 26.04 gets one,
+or PortAudio built from source after upstream commit ``e813847``
+(`"pulseaudio: don't fail Pa_Initialize() when no server is available" <https://github.com/PortAudio/portaudio/pull/1190>`__).
+
+A configuration with no soundcard at all
+(``ADEVICE stdin``, ``udp:``, or ``none``)
+never starts PortAudio, so is unaffected.
+
+
 Receive without an audio output device
 --------------------------------------
 
