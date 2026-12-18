@@ -211,6 +211,22 @@ If your radio is on one of the cards listed, name it:
 A card's number can change between boots when there are several USB devices,
 so a name such as ``plughw:CODEC,0`` (from the bracketed ID in ``/proc/asound/cards``) is steadier.
 
+Some PortAudio builds won't start at all without a sound server,
+even to open an ALSA card.
+Ubuntu 26.04's is one.
+Samoyed then stops with:
+
+.. code::
+
+    level=error msg="PortAudio initialization failed" error="PulseAudio_Initialize: Can't connect to server" hint="..."
+
+Either run a sound server as the user running Samoyed
+(``pipewire-pulse`` or ``pulseaudio``),
+or use a PortAudio new enough to carry on without one:
+PortAudio fixed this in
+`e813847 <https://github.com/PortAudio/portaudio/commit/e813847>`_,
+so a build from its source after that works.
+
 
 Receive without an audio output device
 --------------------------------------
