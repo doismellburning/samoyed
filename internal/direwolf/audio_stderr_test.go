@@ -6,6 +6,7 @@
 package direwolf
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -147,34 +148,27 @@ func TestCaptureStderrFDGivesUpWhenSomethingElseHoldsThePipe(t *testing.T) {
 	require.NoError(t, unix.Close(leaked))
 }
 
-// TestCaptureStderrFDSurvivesAFailedRestore checks the case where putting
-// stderr back fails: file descriptor 2 is then still the pipe's write end, and
-// unless that is released the reader never reaches the end of the pipe and the
-// capture waits for it forever.
-//
-//nolint:paralleltest // Serial: redirects file descriptor 2, which is process-wide.
-func TestCaptureStderrFDSurvivesAFailedRestore(t *testing.T) {
-	var before = stderrIdentity(t)
+// failRestores makes c's restores of file descriptor 2 fail, from the first
+// one on (failures 1) or every one (failures -1), while letting the
+// redirection itself through, so the capture is set up as usual.
+func failRestores(c *stderrCapture, failures int) {
+	var calls int
 
-	// A failed restore leaves file descriptor 2 closed, so keep a copy of the
-	// real stderr to put back afterwards.
-	var savedStderr, dupErr = unix.Dup(unix.Stderr)
-
-	require.NoError(t, dupErr)
-
-	// Fail only the restore, so the capture itself is set up as usual.
-	var redirected bool
-
-	var c = newStderrCapture()
 	c.dupOntoStderr = func(fd int) error {
-		if redirected {
+		calls++
+
+		if calls > 1 && (failures < 0 || calls-1 <= failures) {
 			return unix.EBADF
 		}
 
-		redirected = true
-
 		return dupOntoStderr(fd)
 	}
+}
+
+// captureNoise runs c.capture over a write of alsaNoise to file descriptor 2,
+// failing the test if it doesn't return.
+func captureNoise(t *testing.T, c *stderrCapture) string {
+	t.Helper()
 
 	var done = make(chan string, 1)
 
@@ -187,23 +181,162 @@ func TestCaptureStderrFDSurvivesAFailedRestore(t *testing.T) {
 
 	select {
 	case captured := <-done:
-		assert.Equal(t, alsaNoise, captured)
+		return captured
 	case <-time.After(10 * time.Second):
 		t.Fatal("captureStderrFD did not return after a failed restore")
+
+		return ""
+	}
+}
+
+// TestCaptureStderrFDSurvivesAFailedRestore checks the case where putting
+// stderr back fails: file descriptor 2 is then still the pipe's write end, and
+// unless that is released the reader never reaches the end of the pipe and the
+// capture waits for it forever.
+//
+//nolint:paralleltest // Serial: redirects file descriptor 2, which is process-wide.
+func TestCaptureStderrFDSurvivesAFailedRestore(t *testing.T) {
+	var before = stderrIdentity(t)
+
+	// A failed restore leaves file descriptor 2 pointing elsewhere, so keep a
+	// copy of the real stderr to put back afterwards.
+	var savedStderr, dupErr = unix.Dup(unix.Stderr)
+
+	require.NoError(t, dupErr)
+
+	var c = newStderrCapture()
+	failRestores(c, 1)
+
+	assert.Equal(t, alsaNoise, captureNoise(t, c))
+
+	// File descriptor 2 is /dev/null now: open, so that the next file opened
+	// isn't given it, and harmless.
+	var null, nullErr = os.Stat(os.DevNull)
+
+	require.NoError(t, nullErr)
+
+	var stat unix.Stat_t
+
+	require.NoError(t, unix.Fstat(unix.Stderr, &stat), "stderr should not be left closed")
+	assert.True(t, os.SameFile(null, fileInfoOfFD(t, unix.Stderr)), "stderr should be /dev/null")
+
+	require.NoError(t, dupOntoStderr(savedStderr))
+	require.NoError(t, unix.Close(savedStderr))
+	assert.Equal(t, before, stderrIdentity(t))
+}
+
+// TestCaptureStderrFDNeverLeavesStderrClosed checks that a failed restore
+// doesn't close file descriptor 2 even for a moment.  Were it closed, the next
+// file another goroutine opened would be given descriptor 2; restoring stderr
+// over it afterwards leaves that goroutine holding descriptor 2 as its own,
+// and its eventual Close takes the real stderr away from the whole process.
+//
+//nolint:paralleltest // Serial: redirects file descriptor 2, which is process-wide.
+func TestCaptureStderrFDNeverLeavesStderrClosed(t *testing.T) {
+	var savedStderr, dupErr = unix.Dup(unix.Stderr)
+
+	require.NoError(t, dupErr)
+
+	t.Cleanup(func() {
+		assert.NoError(t, dupOntoStderr(savedStderr))
+		assert.NoError(t, unix.Close(savedStderr))
+	})
+
+	// Open and close files as fast as possible alongside the captures,
+	// noting any that are handed descriptor 2.
+	var stop = make(chan struct{})
+
+	var given = make(chan int, 1)
+
+	go func() {
+		var count int
+
+		defer func() { given <- count }()
+
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+
+			var fd, err = unix.Open(os.DevNull, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				continue
+			}
+
+			if fd == unix.Stderr {
+				count++
+			}
+
+			_ = unix.Close(fd)
+		}
+	}()
+
+	for range 200 {
+		var c = newStderrCapture()
+		failRestores(c, 1)
+
+		captureNoise(t, c)
+
+		// Linux refuses to dup onto a descriptor another thread is part way
+		// through being given, which only happens if the capture left it free.
+		var err = dupOntoStderr(savedStderr)
+		for errors.Is(err, unix.EBUSY) {
+			err = dupOntoStderr(savedStderr)
+		}
+
+		require.NoError(t, err)
 	}
 
-	// Whatever else happened, file descriptor 2 must still be open: were it
-	// left closed, the next file opened would be given it and everything aimed
-	// at stderr would land in that file.
+	close(stop)
+
+	assert.Zero(t, <-given, "another goroutine was handed file descriptor 2")
+}
+
+// TestCaptureStderrFDSurvivesEveryRestoreFailing checks the last resort: when
+// neither the real stderr nor /dev/null can be put on file descriptor 2, it is
+// closed to release the pipe, and something must be open there afterwards.
+//
+//nolint:paralleltest // Serial: redirects file descriptor 2, which is process-wide.
+func TestCaptureStderrFDSurvivesEveryRestoreFailing(t *testing.T) {
+	var before = stderrIdentity(t)
+
+	var savedStderr, dupErr = unix.Dup(unix.Stderr)
+
+	require.NoError(t, dupErr)
+
+	var c = newStderrCapture()
+	failRestores(c, -1)
+
+	assert.Equal(t, alsaNoise, captureNoise(t, c))
+
 	var stat unix.Stat_t
 
 	assert.NoError(t, unix.Fstat(unix.Stderr, &stat), "stderr should not be left closed")
 
-	// It is /dev/null rather than the real stderr at this point, so put the
-	// real one back for the rest of the tests.
 	require.NoError(t, dupOntoStderr(savedStderr))
 	require.NoError(t, unix.Close(savedStderr))
 	assert.Equal(t, before, stderrIdentity(t))
+}
+
+// fileInfoOfFD describes what descriptor fd refers to, for os.SameFile.
+func fileInfoOfFD(t *testing.T, fd int) os.FileInfo {
+	t.Helper()
+
+	var dup, err = unix.Dup(fd)
+
+	require.NoError(t, err)
+
+	var f = os.NewFile(uintptr(dup), "fd")
+
+	t.Cleanup(func() { _ = f.Close() })
+
+	var info, statErr = f.Stat()
+
+	require.NoError(t, statErr)
+
+	return info
 }
 
 //nolint:paralleltest // Serial: redirects file descriptor 2, which is process-wide.
