@@ -39,8 +39,14 @@ jobs:
     needs: [generate_version]
     strategy:
       matrix:
+        # x86 Linux is pinned to 24.04, like the arm runner, rather than
+        # following ubuntu-latest onto 26.04. 26.04's PortAudio (a 19.7 snapshot
+        # from 2026-02-06) fails Pa_Initialize outright when no PulseAudio
+        # server is running, which takes the ALSA soundcard tests down with it.
+        # PortAudio fixed that upstream in e813847; move back once Ubuntu ships
+        # a PortAudio with it.
         runner: &runners
-          - "ubuntu-latest"
+          - "ubuntu-24.04"
           - "ubuntu-24.04-arm"
           - "macos-latest"
     runs-on: "${{ matrix.runner }}"
