@@ -241,6 +241,13 @@ const nullSoundcard = "samoyed_null"
 // which swallow whatever is played and record silence, in an .asoundrc that
 // HOME points at for the rest of the test.  ALSA is Linux only, so elsewhere
 // the test is skipped.
+//
+// Each is a "plug" in front of ALSA's "null" rather than a bare "null": a bare
+// null PCM puts no limit on its channel count, and PortAudio after 19.7.0 (the
+// snapshot Ubuntu 26.04 ships, for one) takes a maximum that high - over 20000
+// - for an error and leaves the device out of its list altogether, where
+// 19.7.0 and earlier clamped it.  A plug's channel count it clamps instead, so
+// the device stays listed.
 func nullSoundcards(t *testing.T, names ...string) {
 	t.Helper()
 
@@ -258,7 +265,7 @@ func nullSoundcards(t *testing.T, names ...string) {
 	var asoundrc strings.Builder
 
 	for _, name := range names {
-		asoundrc.WriteString("pcm." + name + " {\n\ttype null\n\thint { show on description \"Samoyed test\" }\n}\n")
+		asoundrc.WriteString("pcm." + name + " {\n\ttype plug\n\tslave.pcm \"null\"\n\thint { show on description \"Samoyed test\" }\n}\n")
 	}
 
 	var home = t.TempDir()
