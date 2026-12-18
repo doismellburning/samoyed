@@ -5,6 +5,7 @@ package direwolf
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/doismellburning/samoyed/internal/testutils"
+	"github.com/gordonklaus/portaudio"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,6 +82,42 @@ func Test_Flush_UDP_sendsBytes(t *testing.T) {
 	n, _, err = listener.ReadFrom(buf)
 	require.NoError(t, err)
 	assert.Equal(t, testData, buf[:n])
+}
+
+// --- portAudioInitHint ---
+
+func Test_portAudioInitHint(t *testing.T) {
+	t.Parallel()
+
+	var pulse = portaudio.UnanticipatedHostError{
+		HostApiType: 0,
+		Code:        -1,
+		Text:        "PulseAudio_Initialize: Can't connect to server",
+	}
+
+	var tests = []struct {
+		name     string
+		err      error
+		wantHint bool
+	}{
+		{"PulseAudio with no server", pulse, true},
+		{"wrapped", fmt.Errorf("initializing PortAudio: %w", pulse), true},
+		{"another host error", portaudio.UnanticipatedHostError{HostApiType: portaudio.ALSA, Code: -1, Text: "Something else"}, false},
+		{"a plain PortAudio error", portaudio.InsufficientMemory, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var hint = portAudioInitHint(tt.err)
+			if tt.wantHint {
+				assert.Contains(t, hint, "PulseAudio or PipeWire server")
+			} else {
+				assert.Empty(t, hint)
+			}
+		})
+	}
 }
 
 // --- anyDeviceRequiresPortAudio ---

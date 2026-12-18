@@ -417,6 +417,25 @@ func (d *AudioDevices) quietPortAudio(fn func() error) error {
 	return err
 }
 
+// portAudioInitHint says what to do about err, PortAudio's reason for failing
+// to initialize, where there is something useful to say, and is "" otherwise.
+//
+// Some PortAudio builds - Ubuntu 26.04's 19.7 snapshot among them - fail to
+// initialize at all, ALSA devices included, when their PulseAudio host API
+// can't reach a server. PortAudio fixed that upstream in e813847. The binding
+// has no HostApiType for PulseAudio, and the headers we build against may
+// predate it, so go by the error's text.
+func portAudioInitHint(err error) string {
+	var hostErr portaudio.UnanticipatedHostError
+	if errors.As(err, &hostErr) && strings.HasPrefix(hostErr.Text, "PulseAudio_Initialize") {
+		return "This PortAudio needs a PulseAudio or PipeWire server running, even to use ALSA devices; " +
+			"start one (pipewire-pulse or pulseaudio) as the user running Samoyed, " +
+			"or use a PortAudio new enough to carry on without one"
+	}
+
+	return ""
+}
+
 // printAudioBackendNoise prints what the native audio libraries last wrote to
 // stderr while we had them held back, if anything, and forgets it.  Call it
 // after a message about audio not working: the complaints that were noise a
@@ -1213,7 +1232,14 @@ func AudioOpen(ctx context.Context, pa *RadioConfig) (*AudioDevices, error) {
 			d.portaudioHeld = true
 			portaudioReady = true
 		} else {
-			logrus.WithError(err).Error("PortAudio initialization failed")
+			var entry = logrus.WithError(err)
+
+			var hint = portAudioInitHint(err)
+			if hint != "" {
+				entry = entry.WithField("hint", hint)
+			}
+
+			entry.Error("PortAudio initialization failed")
 			d.printAudioBackendNoise()
 
 			// Without a soundcard we can't receive, so there is nothing left
