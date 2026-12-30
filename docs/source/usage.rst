@@ -229,6 +229,10 @@ so give them all:
 This is from pdn-soundmodem's documentation,
 and hasn't been tried with Samoyed.
 
+It also runs OFDM-FM, a much faster modem for FM radios,
+which needs setting up differently:
+see :ref:`how-to-guides:Use OFDM-FM through pdn-soundmodem`.
+
 Samoyed under another packet stack
 ----------------------------------
 
