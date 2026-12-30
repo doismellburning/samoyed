@@ -752,6 +752,87 @@ so a line naming it has to come after the ``NCHANNEL``,
 or it is reported as naming a channel that is not valid.
 ``CDIGIPEAT``, ``CFILTER`` and ``REGEN`` take radio channels only.
 
+Use OFDM-FM through pdn-soundmodem
+----------------------------------
+
+`OFDM-FM <https://m0lte.github.io/M0LTE.OfdmFm/index.html>`__ is a modem for the audio path of an ordinary FM radio,
+which picks its rate, burst by burst, from what the other station can hear:
+from 0.25 kbit/s on a weak path to tens of kbit/s on a good one.
+Samoyed has no OFDM-FM modem of its own,
+but `pdn-soundmodem <https://github.com/packet-net/pdn-soundmodem>`__ does,
+and Samoyed can use that as a network KISS TNC,
+running connected mode, the node shell and NET/ROM over it.
+
+OFDM-FM is still a trial.
+Its on-air format may change between releases,
+so run the same version at both ends.
+It only talks to other OFDM-FM stations,
+and pdn-soundmodem can't run another mode on the same radio beside it.
+
+This comes from pdn-soundmodem's
+`OFDM-FM trial guide <https://github.com/packet-net/pdn-soundmodem/blob/main/docs/17-trial-ofdm-fm.md>`__,
+which also covers installing it, wiring up the radio and setting the transmit level.
+What Samoyed sends has been checked,
+but the two haven't been tried together over a radio.
+
+Give pdn-soundmodem the sound card and PTT,
+and OFDM-FM as its only modem,
+in ``/etc/pdn-soundmodem/soundmodem.json``:
+
+.. code:: json
+
+    {
+      "device": "plughw:CARD=Device,DEV=0",
+      "ptt": { "type": "cm108", "device": "/dev/hidraw0" },
+      "modems": [ { "subChannel": 0, "mode": "ofdm-fm", "occupiedBandwidthKhz": 11 } ]
+    }
+
+``occupiedBandwidthKhz`` limits how wide the signal is:
+11 for a 12.5 kHz channel, or 16 for a 25 kHz one.
+
+Then point Samoyed at its KISS port,
+with your own callsign in both ``MYCALL`` and the beacon's ``INFO``:
+
+.. code::
+
+    ADEVICE none
+    MYCALL Q1TEST
+    NCHANNEL 10 localhost 8105
+
+    FRACK 15
+    RETRY 10
+    PACLEN 236
+    MAXFRAME 4
+    EMAXFRAME 4
+
+    CBEACON DELAY=0:02 EVERY=1 SENDTO=10 DEST=PDNID INFO="Q1TEST"
+
+The beacon is what lets the station transmit.
+pdn-soundmodem only listens until something tells it the callsign to identify with,
+and forgets it when it restarts.
+It takes a UI frame addressed to ``PDNID`` as telling it,
+and never puts that frame on the air,
+so sending one a minute costs nothing.
+It refuses a different callsign until it is restarted.
+
+The rest suit how long OFDM-FM can take:
+a few seconds for a frame once two stations have heard each other,
+and 10 to 20 for the first.
+They are the trial guide's starting points,
+apart from ``EMAXFRAME``,
+which keeps the window as small on an AX.25 v2.2 link.
+A first connection may still need a retry or two.
+They apply to every channel, not only this one,
+so to run a radio channel as well,
+consider a second ``samoyed-direwolf`` for it.
+
+There is no use giving the ``NCHANNEL`` a ``TXDELAY``, ``PERSIST``, ``SLOTTIME`` or ``TXTAIL``:
+OFDM-FM decides for itself when to transmit, and ignores them.
+
+UI frames addressed to everyone, such as APRS and NET/ROM's ``NODES`` broadcasts,
+go at the slowest rate.
+It is connected mode between two stations that gets the fast ones.
+
 Run with no audio device
 ------------------------
 
