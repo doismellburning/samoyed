@@ -61,6 +61,24 @@ func newStderrCapture() *stderrCapture {
 	return c
 }
 
+// pointStderrAtDevNull replaces file descriptor 2 with /dev/null, in one step
+// so that it is never left free, and reports whether it managed it.
+func (c *stderrCapture) pointStderrAtDevNull() bool {
+	var null, err = unix.Open(os.DevNull, unix.O_WRONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+
+	defer unix.Close(null)
+
+	err = c.dupOntoStderr(null)
+	for errors.Is(err, unix.EINTR) {
+		err = c.dupOntoStderr(null)
+	}
+
+	return err == nil
+}
+
 // captureStderrFD is capture with the real dup and the usual drain timeout.
 func captureStderrFD(fn func()) string {
 	return newStderrCapture().capture(fn)
@@ -136,12 +154,23 @@ func (c *stderrCapture) capture(fn func()) string {
 			err = c.dupOntoStderr(savedFD)
 		}
 
+		// File descriptor 2 is still the pipe's write end, and closing our own
+		// copy of it below won't release that one - everything written to
+		// stderr from here on would go into a pipe nobody reads, and the
+		// reader would never see the end of it.  Pointing file descriptor 2 at
+		// /dev/null releases it in a single step.  Closing it first would
+		// leave it free for a moment, and whatever another goroutine opened
+		// in that moment would be given it - a file or socket that stderr
+		// then writes into, and whose Close later takes stderr away.
+		if err != nil && c.pointStderrAtDevNull() {
+			err = nil
+		}
+
 		if err != nil {
-			// File descriptor 2 is still the pipe's write end, and closing our
-			// own copy of it below won't release that one - everything written
-			// to stderr from here on would go into a pipe nobody reads.
-			// Closing file descriptor 2 does release it, and leaves the way
-			// clear for one more attempt at putting the real stderr back.
+			// Even that failed.  Closing file descriptor 2 is all that's left
+			// to release the pipe, at the price of that moment; it also
+			// leaves the way clear for one more attempt at putting the real
+			// stderr back.
 			_ = unix.Close(unix.Stderr)
 
 			if c.dupOntoStderr(savedFD) != nil {
