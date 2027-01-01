@@ -226,6 +226,10 @@ or use a PortAudio new enough to carry on without one:
 PortAudio fixed this in
 `e813847 <https://github.com/PortAudio/portaudio/commit/e813847>`_,
 so a build from its source after that works.
+Ubuntu has patched its package too,
+but only for the release after 26.04,
+so 26.04's ``libportaudio2`` still lacks the fix
+(see the `portaudio19 changelog <https://launchpad.net/ubuntu/+source/portaudio19/+changelog>`__).
 
 
 Receive without an audio output device

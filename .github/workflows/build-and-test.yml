@@ -43,8 +43,14 @@ jobs:
         # following ubuntu-latest onto 26.04. 26.04's PortAudio (a 19.7 snapshot
         # from 2026-02-06) fails Pa_Initialize outright when no PulseAudio
         # server is running, which takes the ALSA soundcard tests down with it.
-        # PortAudio fixed that upstream in e813847; move back once Ubuntu ships
-        # a PortAudio with it.
+        # PortAudio fixed that upstream in e813847, and Ubuntu has patched it in
+        # portaudio19 19.7.0+git20260206.e1b70d33-0ubuntu2, but only for the
+        # release after 26.04: 26.04 itself is still on 0ubuntu1, and there is
+        # no Launchpad bug asking for the fix there.  Move back once a 26.04
+        # update ships it - see
+        # https://launchpad.net/ubuntu/+source/portaudio19/+changelog
+        # Starting a PulseAudio server in the job would do in the meantime:
+        # with one running, the soundcard tests pass on 26.04.
         runner: &runners
           - "ubuntu-24.04"
           - "ubuntu-24.04-arm"
